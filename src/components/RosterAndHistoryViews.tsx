@@ -243,16 +243,14 @@ export function RosterTableView({
                             <span>Bülten Hazırla</span>
                             <ArrowRight className="w-3.5 h-3.5" />
                           </button>
-                          {students.length > 1 && (
-                            <button
-                              type="button"
-                              aria-label={`${s.studentName} kaydını sil`}
-                              onClick={() => onDeleteStudent(s.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-700 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            aria-label={`${s.studentName} kaydını sil`}
+                            onClick={() => onDeleteStudent(s.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-700 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       </td>
                     </tr>

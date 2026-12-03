@@ -9,7 +9,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === "production";
+const isProduction = process.env.NODE_ENV === "production" || process.argv.includes("--production");
 
 interface GenerateBulletinBody {
   studentName: string;
@@ -212,7 +212,7 @@ Hafta: ${body.weekLabel || "Bu Hafta"}
 
 3. Ders İçi Katılım & Tutum:
 - Katılım Düzeyi: ${body.participation.level}
-- Devam Durumu: ${body.participation.attendance || "Tam katılım"}
+- Devam Durumu: ${body.participation.attendance || "Belirtilmedi"}
 - Ders İçi Gözlem: ${body.participation.note || "Ek not belirtilmedi"}
 
 4. Öğretmenin Hızlı Notu:

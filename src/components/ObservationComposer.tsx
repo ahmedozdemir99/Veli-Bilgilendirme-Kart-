@@ -24,6 +24,7 @@ interface ObservationComposerProps {
 }
 
 const PARTICIPATION_LEVELS: ParticipationLevel[] = [
+  "Belirtilmedi",
   "Çok Aktif",
   "Aktif",
   "Gelişime Açık",

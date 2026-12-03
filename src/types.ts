@@ -1,4 +1,5 @@
 export type ParticipationLevel =
+  | "Belirtilmedi"
   | "Çok Aktif"
   | "Aktif"
   | "Gelişime Açık"

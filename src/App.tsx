@@ -8,12 +8,16 @@ import type {
   WeeklyObservation,
 } from "./types";
 import { ObservationComposer } from "./components/ObservationComposer";
+import { InstallButton } from "./components/InstallButton";
+import { createLocalBulletin, validateBulletinInput } from "./utils/localBulletin";
 import { BulletinCardPreview } from "./components/BulletinCardPreview";
 import {
   AddStudentModal,
   HistoryArchiveView,
   RosterTableView,
 } from "./components/RosterAndHistoryViews";
+
+const DEVICE_GENERATION = import.meta.env.MODE === "cloudflare";
 
 type ActiveTab = "studio" | "roster" | "history";
 
@@ -43,12 +47,12 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_STUDENTS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // Fallback to initial students
     }
-    return INITIAL_STUDENTS;
+    return DEVICE_GENERATION ? [] : INITIAL_STUDENTS;
   });
 
   const [archives, setArchives] = useState<ArchivedBulletin[]>(() => {
@@ -65,7 +69,7 @@ export default function App() {
   });
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    students[0]?.id ?? INITIAL_STUDENTS[0].id
+    students[0]?.id ?? ""
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>("studio");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -75,23 +79,18 @@ export default function App() {
     total: number;
   } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState(false);
   const [archiveSavedFeedback, setArchiveSavedFeedback] = useState(false);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_STUDENTS_KEY, JSON.stringify(students));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [students]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(STORAGE_ARCHIVES_KEY, JSON.stringify(archives));
+      setStorageWarning(false);
     } catch {
-      // Ignore storage quota errors
+      setStorageWarning(true);
     }
-  }, [archives]);
+  }, [students, archives]);
 
   const activeStudent =
     students.find((s) => s.id === selectedStudentId) ?? students[0];
@@ -99,6 +98,7 @@ export default function App() {
   const updateActiveStudent = (
     updater: (current: StudentRecord) => StudentRecord
   ) => {
+    if (!activeStudent) return;
     setStudents((prev) =>
       prev.map((s) => (s.id === activeStudent.id ? updater(s) : s))
     );
@@ -137,6 +137,8 @@ export default function App() {
   const requestBulletinForStudent = async (
     target: StudentRecord
   ): Promise<GeneratedBulletin> => {
+    validateBulletinInput(target);
+    if (DEVICE_GENERATION) return createLocalBulletin(target);
     const res = await fetch("/api/bulletin/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -165,7 +167,7 @@ export default function App() {
   };
 
   const handleGenerateBulletin = async () => {
-    if (!activeStudent) return;
+    if (!activeStudent || isGenerating || batchProgress) return;
     setIsGenerating(true);
     setErrorMessage(null);
 
@@ -190,6 +192,7 @@ export default function App() {
   };
 
   const handleBatchGeneratePending = async () => {
+    if (isGenerating || batchProgress) return;
     const pendingStudents = students.filter((s) => !s.lastBulletin);
     if (pendingStudents.length === 0) return;
 
@@ -243,7 +246,10 @@ export default function App() {
       observation: activeStudent.observation,
       bulletin: activeStudent.lastBulletin,
     };
-    setArchives((prev) => [entry, ...prev]);
+    setArchives((prev) => [
+      entry,
+      ...prev.filter((item) => item.studentId !== entry.studentId || item.observation.weekLabel !== entry.observation.weekLabel),
+    ]);
     setArchiveSavedFeedback(true);
     setTimeout(() => setArchiveSavedFeedback(false), 2200);
   };
@@ -264,7 +270,10 @@ export default function App() {
         observation: activeStudent.observation,
         bulletin: activeStudent.lastBulletin,
       };
-      setArchives((prev) => [archived, ...prev]);
+      setArchives((prev) => [
+        archived,
+        ...prev.filter((item) => item.studentId !== archived.studentId || item.observation.weekLabel !== archived.observation.weekLabel),
+      ]);
     }
 
     const nextWeekLabel = incrementWeekLabel(activeStudent.observation.weekLabel);
@@ -307,7 +316,7 @@ export default function App() {
     teacherName: string;
     subjectOrBranch: string;
   }) => {
-    const newId = `stu-${Date.now()}`;
+    const newId = `stu-${globalThis.crypto.randomUUID()}`;
     const newRecord: StudentRecord = {
       id: newId,
       studentName: data.studentName,
@@ -315,26 +324,26 @@ export default function App() {
       grade: data.grade,
       teacherName: data.teacherName,
       subjectOrBranch: data.subjectOrBranch,
-      netHistory: [{ week: "14. Hf", net: 45 }],
+      netHistory: [],
       observation: {
-        weekLabel: "14. Hafta · 30 Kasım - 4 Aralık",
+        weekLabel: "1. Hafta",
         homework: {
-          completed: 4,
-          total: 5,
-          note: "Haftalık ödevlerin büyük bölümü zamanında teslim edildi.",
+          completed: 0,
+          total: 0,
+          note: "",
         },
         exam: {
-          examName: "Haftalık Değerlendirme Denemesi",
-          currentNet: 45,
+          examName: "",
+          currentNet: 0,
           maxNet: 60,
-          previousNet: 42.5,
-          strongSubject: "Türkçe",
-          focusSubject: "Matematik Problem Çözümü",
+          previousNet: null,
+          strongSubject: "",
+          focusSubject: "",
         },
         participation: {
-          level: "Aktif",
-          attendance: "5/5 gün tam devam",
-          note: "Derste sorulan sorulara istekli şekilde katıldı.",
+          level: "Belirtilmedi",
+          attendance: "",
+          note: "",
         },
         tone: "Samimi ve Destekleyici",
         teacherRawNote: "",
@@ -350,13 +359,8 @@ export default function App() {
   };
 
   const handleDeleteStudent = (id: string) => {
-    setStudents((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      if (id === selectedStudentId && next.length > 0) {
-        setSelectedStudentId(next[0].id);
-      }
-      return next;
-    });
+    setStudents((prev) => prev.filter((student) => student.id !== id));
+    setSelectedStudentId((current) => current === id ? "" : current);
   };
 
   const handleRestoreFromArchive = (arc: ArchivedBulletin) => {
@@ -402,7 +406,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-slate-900">
       {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="no-print bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
+      <header className="no-print bg-white border-b border-slate-200 grid grid-cols-[1fr_auto] items-center gap-x-2 px-4 sm:flex sm:min-h-16 sm:justify-between sm:gap-4 sm:px-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
           href="#studio"
@@ -410,7 +414,7 @@ export default function App() {
             e.preventDefault();
             setActiveTab("studio");
           }}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 py-3"
         >
           GelişimBülteni
         </a>
@@ -418,7 +422,7 @@ export default function App() {
         {/* Zone 2: Concise Single-Line Nav Links */}
         <nav
           aria-label="Ana menü"
-          className="flex items-center gap-6 sm:gap-8 text-sm font-medium overflow-x-auto"
+          className="order-last col-span-2 flex items-center gap-4 overflow-x-auto text-sm font-medium sm:order-none sm:gap-6"
         >
           {(
             [
@@ -433,7 +437,8 @@ export default function App() {
                 key={nav.id}
                 type="button"
                 onClick={() => setActiveTab(nav.id)}
-                className={`py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                aria-current={isActive ? "page" : undefined}
+                className={`py-2 sm:py-5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? "border-teal-700 text-slate-900 font-semibold"
                     : "border-transparent text-slate-500 hover:text-slate-900"
@@ -446,7 +451,8 @@ export default function App() {
         </nav>
 
         {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-2">
+          <InstallButton />
           <button
             type="button"
             onClick={() => setIsAddModalOpen(true)}
@@ -458,8 +464,24 @@ export default function App() {
         </div>
       </header>
 
+      {DEVICE_GENERATION && (
+        <p className="no-print border-b border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 sm:px-8">
+          Kartlar bu cihazda hazırlanır. Sınıf listesi ve arşiv bu tarayıcıda saklanır.
+        </p>
+      )}
+      {storageWarning && (
+        <p role="alert" className="no-print bg-amber-50 px-4 py-2 text-sm text-amber-900 sm:px-8">
+          Tarayıcı kayıtları saklayamadı. Sayfayı kapatırsanız son değişiklikler kaybolabilir.
+        </p>
+      )}
+
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-8 py-6">
+        {activeTab === "studio" && !activeStudent && (
+          <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
+            İlk veli kartını hazırlamak için <strong>Yeni Öğrenci</strong> düğmesini kullanın.
+          </p>
+        )}
         {activeTab === "studio" && activeStudent && (
           <div className="flex flex-col lg:flex-row gap-6 items-start">
             {/* Left Student Roster Rail */}
