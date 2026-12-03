@@ -41,8 +41,9 @@ export function BulletinCardPreview({
   const [isEditing, setIsEditing] = useState(false);
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
+  const [isDownloadingPng, setIsDownloadingPng] = useState(false);
 
-  const { homework, exam, participation } = student.observation;
+  const { homework, exam, participation, tone } = student.observation;
   const hwPercent =
     homework.total > 0
       ? Math.round((homework.completed / homework.total) * 100)
@@ -60,6 +61,16 @@ export function BulletinCardPreview({
       setTimeout(() => setCopiedWhatsApp(false), 2200);
     } catch {
       setShowWhatsAppBox(true);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    if (!bulletin) return;
+    setIsDownloadingPng(true);
+    try {
+      await downloadBulletinCardPng(student, bulletin);
+    } finally {
+      setIsDownloadingPng(false);
     }
   };
 
@@ -108,10 +119,12 @@ export function BulletinCardPreview({
     <div className="flex flex-col gap-4">
       {/* Action Toolbar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
-        <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span className="font-medium text-slate-800">Veli Kartı Önizleme</span>
           <span aria-hidden="true">·</span>
           <span>{student.studentName}</span>
+          <span aria-hidden="true">·</span>
+          <span>{tone}</span>
           {student.lastGeneratedAt && (
             <>
               <span aria-hidden="true">·</span>
@@ -161,11 +174,12 @@ export function BulletinCardPreview({
 
               <button
                 type="button"
-                onClick={() => downloadBulletinCardPng(student, bulletin)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={handleDownloadPng}
+                disabled={isDownloadingPng}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>PNG İndir</span>
+                <span>{isDownloadingPng ? "Hazırlanıyor..." : "PNG İndir"}</span>
               </button>
 
               <button
@@ -392,6 +406,28 @@ export function BulletinCardPreview({
               </div>
             )}
 
+            {/* Strong & Focus Subject Highlight Strip */}
+            {(exam.strongSubject.trim() || exam.focusSubject.trim()) && (
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-600 border border-slate-100 rounded-lg px-4 py-2.5">
+                {exam.strongSubject.trim() && (
+                  <span>
+                    <strong className="font-semibold text-slate-900">
+                      Güçlü Alan:
+                    </strong>{" "}
+                    {exam.strongSubject}
+                  </span>
+                )}
+                {exam.focusSubject.trim() && (
+                  <span>
+                    <strong className="font-semibold text-slate-900">
+                      Odak Alanı:
+                    </strong>{" "}
+                    {exam.focusSubject}
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Parent Greeting */}
             <div>
               {isEditing ? (
@@ -473,7 +509,7 @@ export function BulletinCardPreview({
               </div>
             </div>
 
-            {/* Home Action Tip (clean soft surface, no border-l-4) */}
+            {/* Home Action Tip */}
             <div className="bg-teal-50/70 border border-teal-200/80 rounded-xl p-4 sm:p-5">
               <h3 className="text-sm font-semibold text-teal-900 mb-1.5">
                 Evde Bu Hafta Önerilen Destek Adımı
@@ -538,7 +574,10 @@ export function BulletinCardPreview({
                 }
                 className="w-full text-sm leading-relaxed text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-teal-600"
               />
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-500 font-mono tabular-nums">
+                  {bulletin.whatsappMessage.length} karakter
+                </span>
                 <button
                   type="button"
                   onClick={handleCopyWhatsApp}

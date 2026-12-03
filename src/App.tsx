@@ -20,6 +20,23 @@ type ActiveTab = "studio" | "roster" | "history";
 const STORAGE_STUDENTS_KEY = "gelisim_bulteni_students_v1";
 const STORAGE_ARCHIVES_KEY = "gelisim_bulteni_archives_v1";
 
+function incrementWeekLabel(label: string): string {
+  const match = label.match(/(\d+)\.\s*Hafta/i);
+  if (match) {
+    const nextNum = Number(match[1]) + 1;
+    return `${nextNum}. Hafta`;
+  }
+  return `${label} (Sonraki Hafta)`;
+}
+
+function getShortWeekTag(label: string): string {
+  const match = label.match(/(\d+)\.\s*Hafta/i);
+  if (match) {
+    return `${match[1]}. Hf`;
+  }
+  return "Yeni Hf";
+}
+
 export default function App() {
   const [students, setStudents] = useState<StudentRecord[]>(() => {
     try {
@@ -53,6 +70,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("studio");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [archiveSavedFeedback, setArchiveSavedFeedback] = useState(false);
 
@@ -113,38 +134,43 @@ export default function App() {
     });
   };
 
+  const requestBulletinForStudent = async (
+    target: StudentRecord
+  ): Promise<GeneratedBulletin> => {
+    const res = await fetch("/api/bulletin/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        studentName: target.studentName,
+        parentName: target.parentName,
+        grade: target.grade,
+        weekLabel: target.observation.weekLabel,
+        teacherName: target.teacherName,
+        subjectOrBranch: target.subjectOrBranch,
+        homework: target.observation.homework,
+        exam: target.observation.exam,
+        participation: target.observation.participation,
+        tone: target.observation.tone,
+        teacherRawNote: target.observation.teacherRawNote,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(
+        data?.error || "Bülten oluşturulurken beklenmeyen bir hata oluştu."
+      );
+    }
+    return data.bulletin as GeneratedBulletin;
+  };
+
   const handleGenerateBulletin = async () => {
     if (!activeStudent) return;
     setIsGenerating(true);
     setErrorMessage(null);
 
     try {
-      const res = await fetch("/api/bulletin/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          studentName: activeStudent.studentName,
-          parentName: activeStudent.parentName,
-          grade: activeStudent.grade,
-          weekLabel: activeStudent.observation.weekLabel,
-          teacherName: activeStudent.teacherName,
-          subjectOrBranch: activeStudent.subjectOrBranch,
-          homework: activeStudent.observation.homework,
-          exam: activeStudent.observation.exam,
-          participation: activeStudent.observation.participation,
-          tone: activeStudent.observation.tone,
-          teacherRawNote: activeStudent.observation.teacherRawNote,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          data?.error || "Bülten oluşturulurken beklenmeyen bir hata oluştu."
-        );
-      }
-
-      const generated = data.bulletin as GeneratedBulletin;
+      const generated = await requestBulletinForStudent(activeStudent);
       const generatedAt = new Date().toISOString();
 
       updateActiveStudent((current) => ({
@@ -161,6 +187,39 @@ export default function App() {
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleBatchGeneratePending = async () => {
+    const pendingStudents = students.filter((s) => !s.lastBulletin);
+    if (pendingStudents.length === 0) return;
+
+    setErrorMessage(null);
+    setBatchProgress({ current: 0, total: pendingStudents.length });
+
+    for (let i = 0; i < pendingStudents.length; i++) {
+      const stu = pendingStudents[i];
+      setBatchProgress({ current: i + 1, total: pendingStudents.length });
+      try {
+        const generated = await requestBulletinForStudent(stu);
+        const generatedAt = new Date().toISOString();
+        setStudents((prev) =>
+          prev.map((item) =>
+            item.id === stu.id
+              ? { ...item, lastBulletin: generated, lastGeneratedAt: generatedAt }
+              : item
+          )
+        );
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Toplu oluşturma sırasında hata oluştu.";
+        setErrorMessage(`${stu.studentName}: ${message}`);
+        break;
+      }
+    }
+
+    setBatchProgress(null);
   };
 
   const handleUpdateBulletin = (updated: GeneratedBulletin) => {
@@ -187,6 +246,58 @@ export default function App() {
     setArchives((prev) => [entry, ...prev]);
     setArchiveSavedFeedback(true);
     setTimeout(() => setArchiveSavedFeedback(false), 2200);
+  };
+
+  const handleAdvanceWeek = () => {
+    if (!activeStudent) return;
+
+    if (activeStudent.lastBulletin) {
+      const archived: ArchivedBulletin = {
+        id: `arc-${Date.now()}`,
+        studentId: activeStudent.id,
+        studentName: activeStudent.studentName,
+        parentName: activeStudent.parentName,
+        grade: activeStudent.grade,
+        teacherName: activeStudent.teacherName,
+        subjectOrBranch: activeStudent.subjectOrBranch,
+        createdAt: new Date().toISOString(),
+        observation: activeStudent.observation,
+        bulletin: activeStudent.lastBulletin,
+      };
+      setArchives((prev) => [archived, ...prev]);
+    }
+
+    const nextWeekLabel = incrementWeekLabel(activeStudent.observation.weekLabel);
+    const nextShortTag = getShortWeekTag(nextWeekLabel);
+
+    updateActiveStudent((current) => {
+      const prevNet = current.observation.exam.currentNet;
+      const trimmedHistory = [
+        ...current.netHistory.slice(-3),
+        { week: nextShortTag, net: prevNet },
+      ];
+
+      return {
+        ...current,
+        netHistory: trimmedHistory,
+        lastBulletin: null,
+        lastGeneratedAt: null,
+        observation: {
+          ...current.observation,
+          weekLabel: nextWeekLabel,
+          homework: {
+            ...current.observation.homework,
+            note: "",
+          },
+          exam: {
+            ...current.observation.exam,
+            previousNet: prevNet,
+          },
+          teacherRawNote: "",
+        },
+      };
+    });
+    setErrorMessage(null);
   };
 
   const handleAddStudent = (data: {
@@ -397,7 +508,11 @@ export default function App() {
                       <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 truncate">
                         <span>{stu.grade.split("·")[0].trim()}</span>
                         <span aria-hidden="true">·</span>
-                        <span>
+                        <span
+                          className={
+                            stu.lastBulletin ? "text-emerald-700" : "text-slate-500"
+                          }
+                        >
                           {stu.lastBulletin ? "Kart Hazır" : "Taslak"}
                         </span>
                       </div>
@@ -416,6 +531,7 @@ export default function App() {
                   onUpdateStudentMeta={handleUpdateStudentMeta}
                   onUpdateObservation={handleUpdateObservation}
                   onGenerate={handleGenerateBulletin}
+                  onAdvanceWeek={handleAdvanceWeek}
                 />
               </div>
 
@@ -436,16 +552,35 @@ export default function App() {
         )}
 
         {activeTab === "roster" && (
-          <RosterTableView
-            students={students}
-            onSelectStudentForStudio={(id) => {
-              setSelectedStudentId(id);
-              setActiveTab("studio");
-              setErrorMessage(null);
-            }}
-            onDeleteStudent={handleDeleteStudent}
-            onOpenAddModal={() => setIsAddModalOpen(true)}
-          />
+          <div className="flex flex-col gap-4">
+            {errorMessage && (
+              <div
+                role="alert"
+                className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-center justify-between gap-3 text-sm text-rose-900"
+              >
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage(null)}
+                  className="text-xs font-medium text-rose-800 hover:underline shrink-0 cursor-pointer"
+                >
+                  Kapat
+                </button>
+              </div>
+            )}
+            <RosterTableView
+              students={students}
+              batchProgress={batchProgress}
+              onBatchGeneratePending={handleBatchGeneratePending}
+              onSelectStudentForStudio={(id) => {
+                setSelectedStudentId(id);
+                setActiveTab("studio");
+                setErrorMessage(null);
+              }}
+              onDeleteStudent={handleDeleteStudent}
+              onOpenAddModal={() => setIsAddModalOpen(true)}
+            />
+          </div>
         )}
 
         {activeTab === "history" && (

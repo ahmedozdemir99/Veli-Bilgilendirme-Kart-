@@ -39,16 +39,23 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-export function downloadBulletinCardPng(
+export async function downloadBulletinCardPng(
   student: StudentRecord,
   bulletin: GeneratedBulletin
-) {
+): Promise<void> {
+  if (document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed even if font readiness check fails
+    }
+  }
+
   const width = 960;
   const paddingX = 64;
   const contentWidth = width - paddingX * 2;
   const scale = 2;
 
-  // Measure pass using offscreen canvas
   const measureCanvas = document.createElement("canvas");
   const mCtx = measureCanvas.getContext("2d");
   if (!mCtx) return;
@@ -71,22 +78,33 @@ export function downloadBulletinCardPng(
   });
 
   mCtx.font = "500 16px 'DM Sans', sans-serif";
-  const tipLines = wrapTextLines(mCtx, bulletin.homeActionTip, contentWidth - 48);
+  const tipLines = wrapTextLines(
+    mCtx,
+    ctxTextSafe(bulletin.homeActionTip),
+    contentWidth - 48
+  );
 
-  let totalHeight = 64; // top margin
-  totalHeight += 28; // top kicker
-  totalHeight += 42; // student name
-  totalHeight += headlineLines.length * 36 + 24;
-  totalHeight += 108; // 3-col metric strip
-  totalHeight += 28;
-  totalHeight += greetingLines.length * 26 + 28;
+  const hasSparkline = student.netHistory.length > 1;
+  const hasSubjectFocus =
+    Boolean(student.observation.exam.strongSubject.trim()) ||
+    Boolean(student.observation.exam.focusSubject.trim());
+
+  let totalHeight = 60; // top margin
+  totalHeight += 28; // top metadata
+  totalHeight += 38; // student name
+  totalHeight += headlineLines.length * 36 + 18;
+  totalHeight += 96; // 3-col metric strip
+  if (hasSparkline) totalHeight += 96;
+  if (hasSubjectFocus) totalHeight += 58;
+  totalHeight += 24;
+  totalHeight += greetingLines.length * 26 + 24;
 
   sectionLineCounts.forEach((count) => {
-    totalHeight += 28 + count * 24 + 22;
+    totalHeight += 28 + count * 24 + 20;
   });
 
-  totalHeight += 36 + tipLines.length * 24 + 44; // home tip box
-  totalHeight += 64; // footer signature
+  totalHeight += 38 + tipLines.length * 24 + 38; // home tip box
+  totalHeight += 60; // footer signature
 
   const canvas = document.createElement("canvas");
   canvas.width = width * scale;
@@ -105,14 +123,14 @@ export function downloadBulletinCardPng(
   ctx.fillStyle = "#0F766E";
   ctx.fillRect(0, 0, width, 6);
 
-  let y = 56;
+  let y = 54;
 
   // Top metadata line
   ctx.font = "500 13px 'DM Sans', sans-serif";
   ctx.fillStyle = "#64748B";
   const metaText = `${student.grade}  ·  ${student.observation.weekLabel}  ·  GelişimBülteni`;
   ctx.fillText(metaText, paddingX, y);
-  y += 38;
+  y += 34;
 
   // Student Name
   ctx.font = "700 20px 'Plus Jakarta Sans', sans-serif";
@@ -127,10 +145,10 @@ export function downloadBulletinCardPng(
     ctx.fillText(line, paddingX, y);
     y += 36;
   }
-  y += 14;
+  y += 12;
 
   // 3-Column Metric Strip
-  const boxH = 92;
+  const boxH = 90;
   const colGap = 16;
   const colW = (contentWidth - colGap * 2) / 3;
 
@@ -181,18 +199,112 @@ export function downloadBulletinCardPng(
 
     ctx.font = "500 12px 'DM Sans', sans-serif";
     ctx.fillStyle = "#64748B";
-    ctx.fillText(m.title, mx + 18, y + 26);
+    ctx.fillText(m.title, mx + 18, y + 25);
 
-    ctx.font = "600 21px 'IBM Plex Mono', monospace";
+    ctx.font = "600 20px 'IBM Plex Mono', monospace";
     ctx.fillStyle = "#0F172A";
-    ctx.fillText(m.value, mx + 18, y + 55);
+    ctx.fillText(m.value, mx + 18, y + 54);
 
     ctx.font = "500 12px 'DM Sans', sans-serif";
     ctx.fillStyle = "#0F766E";
-    ctx.fillText(m.sub, mx + 18, y + 77);
+    ctx.fillText(m.sub, mx + 18, y + 75);
   });
 
-  y += boxH + 34;
+  y += boxH + 16;
+
+  // Optional 4-Week Net Sparkline inside PNG
+  if (hasSparkline) {
+    const sparkH = 78;
+    ctx.fillStyle = "#F8FAFC";
+    drawRoundedRect(ctx, paddingX, y, contentWidth, sparkH, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#E2E8F0";
+    ctx.stroke();
+
+    ctx.font = "500 12px 'DM Sans', sans-serif";
+    ctx.fillStyle = "#64748B";
+    ctx.fillText(
+      `Son ${student.netHistory.length} Deneme Net Seyri`,
+      paddingX + 18,
+      y + 22
+    );
+
+    const pts = student.netHistory;
+    const vals = pts.map((p) => p.net);
+    const minV = Math.max(0, Math.min(...vals) - 4);
+    const maxV = Math.min(exam.maxNet, Math.max(...vals) + 4);
+    const rng = Math.max(1, maxV - minV);
+
+    const chartLeft = paddingX + 28;
+    const chartRight = width - paddingX - 28;
+    const chartTop = y + 32;
+    const chartBottom = y + 58;
+
+    const coords = pts.map((p, idx) => ({
+      x:
+        pts.length === 1
+          ? (chartLeft + chartRight) / 2
+          : chartLeft + (idx / (pts.length - 1)) * (chartRight - chartLeft),
+      y: chartBottom - ((p.net - minV) / rng) * (chartBottom - chartTop),
+      label: `${p.week}: ${p.net}`,
+    }));
+
+    ctx.beginPath();
+    coords.forEach((c, i) => {
+      if (i === 0) ctx.moveTo(c.x, c.y);
+      else ctx.lineTo(c.x, c.y);
+    });
+    ctx.strokeStyle = "#0F766E";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    coords.forEach((c, i) => {
+      const isLast = i === coords.length - 1;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, isLast ? 4 : 3, 0, Math.PI * 2);
+      ctx.fillStyle = isLast ? "#0F766E" : "#FFFFFF";
+      ctx.fill();
+      ctx.strokeStyle = "#0F766E";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.font = "500 10px 'IBM Plex Mono', monospace";
+      ctx.fillStyle = "#64748B";
+      const lw = ctx.measureText(c.label).width;
+      const clampedX = Math.min(
+        Math.max(c.x - lw / 2, paddingX + 14),
+        width - paddingX - 14 - lw
+      );
+      ctx.fillText(c.label, clampedX, y + 71);
+    });
+
+    y += sparkH + 14;
+  }
+
+  // Optional Strong & Focus Subject Line
+  if (hasSubjectFocus) {
+    const subjH = 44;
+    ctx.fillStyle = "#FFFFFF";
+    drawRoundedRect(ctx, paddingX, y, contentWidth, subjH, 8);
+    ctx.fill();
+    ctx.strokeStyle = "#E2E8F0";
+    ctx.stroke();
+
+    ctx.font = "500 13px 'DM Sans', sans-serif";
+    ctx.fillStyle = "#334155";
+    const strongPart = exam.strongSubject.trim()
+      ? `Güçlü Alan: ${exam.strongSubject.trim()}`
+      : "";
+    const focusPart = exam.focusSubject.trim()
+      ? `Odak Alanı: ${exam.focusSubject.trim()}`
+      : "";
+    const combined = [strongPart, focusPart].filter(Boolean).join("   ·   ");
+    ctx.fillText(combined, paddingX + 18, y + 27);
+
+    y += subjH + 16;
+  } else {
+    y += 12;
+  }
 
   // Parent Greeting
   ctx.font = "400 17px 'DM Sans', sans-serif";
@@ -201,7 +313,7 @@ export function downloadBulletinCardPng(
     ctx.fillText(line, paddingX, y);
     y += 26;
   }
-  y += 16;
+  y += 14;
 
   // Hairline divider
   ctx.strokeStyle = "#E2E8F0";
@@ -209,7 +321,7 @@ export function downloadBulletinCardPng(
   ctx.moveTo(paddingX, y);
   ctx.lineTo(width - paddingX, y);
   ctx.stroke();
-  y += 28;
+  y += 26;
 
   // Sections
   sections.forEach((sec, idx) => {
@@ -226,9 +338,9 @@ export function downloadBulletinCardPng(
       y += 24;
     }
     if (idx < sections.length - 1) {
-      y += 18;
+      y += 16;
     } else {
-      y += 22;
+      y += 20;
     }
   });
 
@@ -253,13 +365,13 @@ export function downloadBulletinCardPng(
     tipY += 24;
   }
 
-  y += tipBoxH + 34;
+  y += tipBoxH + 30;
 
   // Footer
   ctx.strokeStyle = "#E2E8F0";
   ctx.beginPath();
-  ctx.moveTo(paddingX, y - 16);
-  ctx.lineTo(width - paddingX, y - 16);
+  ctx.moveTo(paddingX, y - 14);
+  ctx.lineTo(width - paddingX, y - 14);
   ctx.stroke();
 
   ctx.font = "500 13px 'DM Sans', sans-serif";
@@ -279,11 +391,21 @@ export function downloadBulletinCardPng(
   ctx.fillStyle = "#64748B";
   ctx.fillText(dateText, width - paddingX - dateWidth, y + 10);
 
-  const link = document.createElement("a");
   const safeName = student.studentName
     .toLowerCase()
     .replace(/[^a-z0-9ğüşıöç]+/gi, "-");
-  link.download = `veli-bulteni-${safeName}.png`;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.download = `veli-bulteni-${safeName}.png`;
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, "image/png");
+}
+
+function ctxTextSafe(text: string): string {
+  return (text || "").trim() || "-";
 }

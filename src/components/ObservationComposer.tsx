@@ -1,4 +1,5 @@
-import { Minus, Plus, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Calculator, CalendarPlus, Minus, Plus, RefreshCw } from "lucide-react";
 import type {
   BulletinTone,
   ParticipationLevel,
@@ -19,6 +20,7 @@ interface ObservationComposerProps {
   ) => void;
   onUpdateObservation: (next: WeeklyObservation) => void;
   onGenerate: () => void;
+  onAdvanceWeek: () => void;
 }
 
 const PARTICIPATION_LEVELS: ParticipationLevel[] = [
@@ -34,14 +36,27 @@ const TONE_OPTIONS: BulletinTone[] = [
   "Motive Edici",
 ];
 
+const QUICK_NOTES = [
+  "Düzenli konu tekrarıyla hızla ilerliyor.",
+  "Dikkat hatası azalırsa net artışı hızlanır.",
+  "Söz hakkı alma ve soru sorma isteği arttı.",
+  "Günlük kısa okuma rutini çok faydalı olur.",
+];
+
 export function ObservationComposer({
   student,
   isGenerating,
   onUpdateStudentMeta,
   onUpdateObservation,
   onGenerate,
+  onAdvanceWeek,
 }: ObservationComposerProps) {
   const obs = student.observation;
+
+  const [showNetCalc, setShowNetCalc] = useState(false);
+  const [correctCount, setCorrectCount] = useState(50);
+  const [wrongCount, setWrongCount] = useState(9);
+  const [penaltyRule, setPenaltyRule] = useState<3 | 4>(3);
 
   const updateHomework = (patch: Partial<WeeklyObservation["homework"]>) => {
     onUpdateObservation({
@@ -76,38 +91,77 @@ export function ObservationComposer({
       ? Number((obs.exam.currentNet - obs.exam.previousNet).toFixed(2))
       : null;
 
+  const computedNet = Number(
+    Math.max(0, correctCount - wrongCount / penaltyRule).toFixed(2)
+  );
+
+  const handleApplyCalculatedNet = () => {
+    updateExam({ currentNet: computedNet });
+    setShowNetCalc(false);
+  };
+
+  const handleAppendQuickNote = (snippet: string) => {
+    const existing = obs.teacherRawNote.trim();
+    if (existing.includes(snippet)) return;
+    onUpdateObservation({
+      ...obs,
+      teacherRawNote: existing ? `${existing} ${snippet}` : snippet,
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !isGenerating) {
+      e.preventDefault();
+      onGenerate();
+    }
+  };
+
   return (
     <section
       aria-label="Haftalık gözlem veri girişi"
+      onKeyDown={handleKeyDown}
       className="no-print bg-white border border-slate-200 rounded-xl p-5 sm:p-6 flex flex-col gap-6"
     >
-      {/* Section Header + One-Click Top Action */}
+      {/* Section Header + Week Advance & Generate */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div>
           <h1 className="text-lg font-bold text-slate-900">
             Haftalık Gözlem Girişi
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Ödev, deneme neti ve katılım bilgilerini girip tek tıkla kart oluşturun.
+            Verileri düzenleyip tek tıkla kart oluşturun (Ctrl+Enter).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onGenerate}
-          disabled={isGenerating}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${isGenerating ? "animate-spin" : ""}`}
-          />
-          <span>
-            {isGenerating
-              ? "Oluşturuluyor..."
-              : student.lastBulletin
-              ? "Kartı Yeniden Oluştur"
-              : "Tek Tıkla Veli Kartı Oluştur"}
-          </span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onAdvanceWeek}
+            disabled={isGenerating}
+            title="Bu haftayı arşivle ve sonraki haftaya geç"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5" />
+            <span>Yeni Haftaya Geç</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onGenerate}
+            disabled={isGenerating}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-teal-700 text-white rounded-lg hover:bg-teal-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isGenerating ? "animate-spin" : ""}`}
+            />
+            <span>
+              {isGenerating
+                ? "Oluşturuluyor..."
+                : student.lastBulletin
+                ? "Kartı Yenile"
+                : "Bülten Oluştur"}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Student & Week Identity */}
@@ -262,24 +316,106 @@ export function ObservationComposer({
 
       {/* 2. Practice Exam Net Section */}
       <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900">
             02. Deneme Neti ve Konu Analizi
           </h2>
-          {netDiff !== null && (
-            <span
-              className={`text-xs font-mono tabular-nums font-medium ${
-                netDiff > 0
-                  ? "text-emerald-700"
-                  : netDiff < 0
-                  ? "text-rose-700"
-                  : "text-slate-600"
-              }`}
+          <div className="flex items-center gap-3">
+            {netDiff !== null && (
+              <span
+                className={`text-xs font-mono tabular-nums font-medium ${
+                  netDiff > 0
+                    ? "text-emerald-700"
+                    : netDiff < 0
+                    ? "text-rose-700"
+                    : "text-slate-600"
+                }`}
+              >
+                {netDiff > 0 ? `+${netDiff}` : netDiff} net
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowNetCalc((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-900 cursor-pointer whitespace-nowrap"
             >
-              {netDiff > 0 ? `+${netDiff}` : netDiff} net değişim
-            </span>
-          )}
+              <Calculator className="w-3.5 h-3.5" />
+              <span>D/Y Net Hesapla</span>
+            </button>
+          </div>
         </div>
+
+        {showNetCalc && (
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-700">
+                Doğru / Yanlış Net Hesaplayıcı
+              </span>
+              <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setPenaltyRule(3)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded cursor-pointer ${
+                    penaltyRule === 3
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  3Y = 1D (LGS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPenaltyRule(4)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded cursor-pointer ${
+                    penaltyRule === 4
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
+                  }`}
+                >
+                  4Y = 1D (TYT)
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 items-end">
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  Doğru
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={correctCount}
+                  onChange={(e) =>
+                    setCorrectCount(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  Yanlış
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={wrongCount}
+                  onChange={(e) =>
+                    setWrongCount(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-md"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleApplyCalculatedNet}
+                className="px-3 py-1.5 text-xs font-semibold bg-teal-700 text-white rounded-md hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+              >
+                Uygula ({computedNet})
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -475,10 +611,22 @@ export function ObservationComposer({
             placeholder="Veliye özellikle iletmek istediğiniz kısa bir gözlem veya öneri yazın..."
             className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
           />
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {QUICK_NOTES.map((snippet) => (
+              <button
+                key={snippet}
+                type="button"
+                onClick={() => handleAppendQuickNote(snippet)}
+                className="text-[11px] text-slate-600 hover:text-teal-800 bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-200 rounded-md px-2 py-1 transition-colors cursor-pointer text-left"
+              >
+                + {snippet}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Bottom Sticky-Feeling CTA */}
+      {/* Bottom Primary CTA */}
       <button
         type="button"
         onClick={onGenerate}
