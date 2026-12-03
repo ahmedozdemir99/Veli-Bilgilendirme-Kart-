@@ -1,0 +1,6 @@
+{
+  "name": "GelişimBülteni",
+  "description": "Öğrencinin haftalık ödev, deneme neti ve ders içi katılım özetini tek tıkla sade ve anlaşılır bir veli bilgilendirme kartına dönüştüren öğretmen asistanı.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
